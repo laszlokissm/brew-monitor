@@ -2,10 +2,18 @@ import express, { Express } from 'express'
 import cors from 'cors'
 import { Server } from 'http'
 import { RecipeService } from './RecipeService'
+import { SessionManager } from './SessionManager'
+import { SessionService } from './SessionService'
+import { SettingsService } from './SettingsService'
 import { createRecipeRouter } from './routes/recipeRoutes'
+import { createSessionRouter } from './routes/sessionRoutes'
+import { createSettingsRouter } from './routes/settingsRoutes'
 
 export interface ServerServices {
   recipeService: RecipeService
+  sessionManager: SessionManager
+  sessionService: SessionService
+  settingsService: SettingsService
 }
 
 export class HttpServer {
@@ -36,6 +44,11 @@ export class HttpServer {
 
     // Mount recipe routes
     this.app.use('/api/recipes', createRecipeRouter(services.recipeService))
+    this.app.use(
+      '/api/sessions',
+      createSessionRouter(services.sessionManager, services.recipeService, services.sessionService)
+    )
+    this.app.use('/api/settings', createSettingsRouter(services.settingsService))
   }
 
   /**

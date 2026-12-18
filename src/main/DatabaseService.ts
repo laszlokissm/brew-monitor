@@ -4,11 +4,12 @@ import path from 'path'
 
 export class DatabaseService {
   private db: DatabaseType
+  private dbPath: string
 
   constructor(customPath?: string) {
     // If no custom path is provided, save to Electron's user data directory
-    const dbPath = customPath || path.join(app.getPath('userData'), 'brew-monitor.db')
-    this.db = new Database(dbPath)
+    this.dbPath = customPath || path.join(app.getPath('userData'), 'brew-monitor.db')
+    this.db = new Database(this.dbPath)
 
     this.initPragmas()
     this.initSchema()
@@ -40,6 +41,7 @@ export class DatabaseService {
         recipe_id INTEGER NOT NULL,
         step_order INTEGER NOT NULL,
         name TEXT NOT NULL,
+        stage TEXT NOT NULL DEFAULT 'mash',
         target_temperature REAL NOT NULL,
         duration_minutes INTEGER NOT NULL,
         FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
@@ -82,7 +84,26 @@ export class DatabaseService {
 
       CREATE INDEX IF NOT EXISTS idx_notifications_session 
       ON notifications(session_id, timestamp);
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
     `)
+
+    const stepColumns = this.db.prepare('PRAGMA table_info(recipe_steps)').all() as Array<{
+      name: string
+    }>
+    if (!stepColumns.some((col) => col.name === 'stage')) {
+      this.db.exec(`ALTER TABLE recipe_steps ADD COLUMN stage TEXT NOT NULL DEFAULT 'mash'`)
+    }
+  }
+
+  /**
+   * Returns the resolved SQLite database file path
+   */
+  public getDbPath(): string {
+    return this.dbPath
   }
 
   /**

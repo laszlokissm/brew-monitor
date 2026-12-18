@@ -1,6 +1,6 @@
 import { Database as DatabaseType } from 'better-sqlite3'
 import { DatabaseService } from './DatabaseService'
-import { Recipe, RecipeStep } from './types'
+import { BrewStage, Recipe, RecipeStep } from './types'
 
 export interface CreateRecipeInput {
   name: string
@@ -8,6 +8,7 @@ export interface CreateRecipeInput {
   steps?: Array<{
     stepOrder: number
     name: string
+    stage?: BrewStage
     targetTemperature: number
     durationMinutes: number
   }>
@@ -19,6 +20,7 @@ export interface UpdateRecipeInput {
   steps?: Array<{
     stepOrder: number
     name: string
+    stage?: BrewStage
     targetTemperature: number
     durationMinutes: number
   }>
@@ -35,8 +37,16 @@ interface DbStepRow {
   recipe_id: number
   step_order: number
   name: string
+  stage: string
   target_temperature: number
   duration_minutes: number
+}
+
+function normalizeStage(stage?: string): BrewStage {
+  if (stage === 'boil' || stage === 'chill') {
+    return stage
+  }
+  return 'mash'
 }
 
 export class RecipeService {
@@ -75,8 +85,8 @@ export class RecipeService {
   public createRecipe(input: CreateRecipeInput): Recipe {
     const insertRecipe = this.db.prepare('INSERT INTO recipes (name, description) VALUES (?, ?)')
     const insertStep = this.db.prepare(`
-      INSERT INTO recipe_steps (recipe_id, step_order, name, target_temperature, duration_minutes)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO recipe_steps (recipe_id, step_order, name, stage, target_temperature, duration_minutes)
+      VALUES (?, ?, ?, ?, ?, ?)
     `)
 
     const executeTransaction = this.db.transaction((data: CreateRecipeInput) => {
@@ -89,6 +99,7 @@ export class RecipeService {
             recipeId,
             step.stepOrder,
             step.name,
+            normalizeStage(step.stage),
             step.targetTemperature,
             step.durationMinutes
           )
@@ -120,8 +131,8 @@ export class RecipeService {
     `)
     const deleteStepsStmt = this.db.prepare('DELETE FROM recipe_steps WHERE recipe_id = ?')
     const insertStepStmt = this.db.prepare(`
-      INSERT INTO recipe_steps (recipe_id, step_order, name, target_temperature, duration_minutes)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO recipe_steps (recipe_id, step_order, name, stage, target_temperature, duration_minutes)
+      VALUES (?, ?, ?, ?, ?, ?)
     `)
 
     const executeTransaction = this.db.transaction(() => {
@@ -134,6 +145,7 @@ export class RecipeService {
             id,
             step.stepOrder,
             step.name,
+            normalizeStage(step.stage),
             step.targetTemperature,
             step.durationMinutes
           )
@@ -166,7 +178,7 @@ export class RecipeService {
   private getStepsForRecipe(recipeId: number): RecipeStep[] {
     const stepRows = this.db
       .prepare(
-        `SELECT id, recipe_id, step_order, name, target_temperature, duration_minutes
+        `SELECT id, recipe_id, step_order, name, stage, target_temperature, duration_minutes
          FROM recipe_steps
          WHERE recipe_id = ?
          ORDER BY step_order ASC`
@@ -178,6 +190,7 @@ export class RecipeService {
       recipeId: step.recipe_id,
       stepOrder: step.step_order,
       name: step.name,
+      stage: normalizeStage(step.stage),
       targetTemperature: step.target_temperature,
       durationMinutes: step.duration_minutes
     }))

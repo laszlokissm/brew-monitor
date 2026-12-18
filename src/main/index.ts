@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, dialog } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -8,18 +8,24 @@ import { HttpServer } from './server'
 import { MqttBrokerService } from './MqttBrokerService'
 import { MqttSubscriberService } from './MqttSubscriberService'
 import { SessionManager } from './SessionManager'
+import { SessionService } from './SessionService'
+import { SettingsService } from './SettingsService'
+import { WebsocketService } from './WebsocketService'
 
 let databaseService: DatabaseService | null = null
 let httpServer: HttpServer | null = null
 let mqttBroker: MqttBrokerService | null = null
 let mqttSubscriber: MqttSubscriberService | null = null
 let sessionManager: SessionManager | null = null
+let websocketService: WebsocketService | null = null
 
 function createWindow(): void {
   // Create the browser window.
   const mainWindow = new BrowserWindow({
-    width: 900,
-    height: 670,
+    width: 1150,
+    height: 760,
+    minWidth: 900,
+    minHeight: 620,
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
@@ -66,6 +72,9 @@ app.whenReady().then(async () => {
     console.log('[Main] Initializing DatabaseService...')
     databaseService = new DatabaseService()
     const recipeService = new RecipeService(databaseService)
+    const sessionService = new SessionService(databaseService)
+    const settingsService = new SettingsService(databaseService)
+    sessionService.abortOrphanedSessions()
 
     console.log('[Main] Starting MQTT Broker on port 1883...')
     mqttBroker = new MqttBrokerService()
@@ -80,23 +89,49 @@ app.whenReady().then(async () => {
     })
 
     console.log('[Main] Initializing SessionManager...')
-    sessionManager = new SessionManager(mqttSubscriber)
+    sessionManager = new SessionManager(mqttSubscriber, () => settingsService.getAlertSettings())
 
     sessionManager.on('sessionStateUpdate', (state) => {
       console.log('[Main] Session state update:', state)
+      sessionService.recordTelemetry(state)
+    })
+
+    sessionManager.on('sessionNotification', (notification) => {
+      console.log('[Main] Session notification:', notification)
+      sessionService.recordNotification(
+        notification.sessionId,
+        notification.level,
+        notification.message
+      )
+    })
+
+    sessionManager.on('sessionStopped', ({ sessionId, status }) => {
+      sessionService.endSession(sessionId, status)
     })
 
     console.log('[Main] Starting HTTP Server on port 3001...')
-    httpServer = new HttpServer({ recipeService }, 3001)
+    httpServer = new HttpServer(
+      { recipeService, sessionManager, sessionService, settingsService },
+      3001
+    )
     await httpServer.start()
+
+    const rawServer = httpServer.getHttpServer()
+    if (rawServer) {
+      console.log('[Main] Starting WebSocket Server...')
+      websocketService = new WebsocketService(rawServer, sessionManager)
+      websocketService.start()
+    }
 
     console.log('[Main] All backend services initialized successfully.')
   } catch (error) {
     console.error('[Main] Failed to initialize backend services:', error)
+    const message = error instanceof Error ? error.message : String(error)
+    dialog.showErrorBox(
+      'Startup Error',
+      `Brew Monitor failed to start its backend services:\n\n${message}\n\nCheck that ports 1883 and 3001 are not already in use, then restart the application.`
+    )
   }
-
-  // IPC test
-  ipcMain.on('ping', () => console.log('pong'))
 
   createWindow()
 
@@ -109,6 +144,12 @@ app.whenReady().then(async () => {
 
 // Clean shutdown on app quit
 app.on('before-quit', async () => {
+  if (sessionManager) {
+    sessionManager.stopAllSessions('aborted')
+  }
+  if (websocketService) {
+    await websocketService.stop()
+  }
   if (httpServer) {
     await httpServer.stop()
   }
